@@ -11,13 +11,14 @@
     export const settings = getSettings();
 
     function getSettings() {
-        const { set, subscribe, update } = writable({ version: "0.6.2", zeros: "no", developer: "off", mode: "default", keywords: "final", edited: false });
+        const defaults = { version: defaultKeywords.version, zeros: "no", developer: "off", mode: "default", keywords: defaultKeywords.keywords, edited: false };
+        const { set, subscribe, update } = writable({ ...defaults });
         
         function init() {
             const saved = localStorage.getItem("aeries-grades+-settings");
 
             if(saved) {
-                set(JSON.parse(saved));
+                set({ ...defaults, ...JSON.parse(saved) });
             }
         }
 
@@ -34,15 +35,16 @@
     }
 
     $: {
-        if($settings.keywords != defaultKeywords.keywords && $settings.version == defaultKeywords.version) { 
-            $settings.edited = true;
-        }
-    }
-
-    $: {
-        if($settings.version != defaultKeywords.version && $settings.edited == false) {
-            $settings.keywords = defaultKeywords.keywords;
+        if($settings.version != defaultKeywords.version) {
+            if(!$settings.edited) {
+                $settings.keywords = defaultKeywords.keywords;
+            }
             $settings.version = defaultKeywords.version;
+        } else {
+            const isEdited = $settings.keywords != defaultKeywords.keywords;
+            if($settings.edited != isEdited) {
+                $settings.edited = isEdited;
+            }
         }
     }
 

@@ -195,6 +195,34 @@
 
         document.title = period.name;
 
+        const rulesTable = document.querySelector("#ctl00_MainContent_subGBS_gbkRules")?.children ?? [];
+        const rules = [];
+       
+        const CORE_RULE_RE = /Rule\s+(?<ruleNum>\d+)\s*[-–—]\s*Drop\s+the\s+Lowest\s+(?<dropCount>\d+)\s+(?:(?<type>Formative|Summative)\s+)?Scores?\s+in\s+(?<scope>.+?)\s+According\s+To\s+(?<accordingTo>%\s*Score|Negative\s+Weight)\s+and\s+Replace\s+with\s+(?<replaceWith>Nothing|Average\s+Score|Best\s+Score)\.?/i;
+
+        //leave for later lmao
+        /*const RULE_DATE_RE = /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g;
+        const RULE_MIN_ASSIGN_RE = /\bmin(?:imum)?\b[^0-9]*?(?<minAssign>\d+)/i;
+        const RULE_TYPE_RE = /\b(?<type>Formative|Summative)\b/i;*/
+
+        for(let i = 0; i < rulesTable.length; i++) {
+            const text = rulesTable[i].innerText.trim();
+
+            const match = CORE_RULE_RE.exec(text);
+            if(!match) continue;
+
+            const leftover = (text.slice(0, match.index) + ' ' + text.slice(match.index + match[0].length)).trim();
+            const hasExtraConstraints = leftover.length > 0;
+            // !! Parse RULE_DATE_RE / RULE_MIN_ASSIGN_RE on `leftover`, or warn if unrecognized
+
+            rules.push({
+                ...match.groups,
+                hasExtraConstraints,
+                leftover: leftover,
+                text: text,
+            });
+        }
+
         const table = document.querySelector("#ctl00_MainContent_subGBS_assignmentsView")?.children[3]?.children[0].children;
 
         if(table) {
@@ -391,7 +419,34 @@
                     percent: parseFloat(row.children[4 - noWeight].innerText.trim().substring(0, row.children[4 - noWeight].innerText.trim().length - 1)),
                     letter: row.children[5 - noWeight].innerText.trim(),
                     assignments: sorting.get(row.children[0].innerText.trim()) ?? new Array(),
+                    rules: rules.filter(rule => rule.scope.toLowerCase().includes(row.children[0].innerText.trim().toLowerCase())),
                     fake: false,
+                };
+
+                const rule = category.rules.length > 0 ? category.rules[0] : null;
+                const hasUnsupportedRules = category.rules.length > 1 || category.rules.some(r => r.hasExtraConstraints);
+                const { points: visiblePoints, total: visibleTotal } = calculateCategoryPoints(category.assignments, rule);
+                const roundedVisiblePoints = Math.round(visiblePoints * 100) / 100;
+                const roundedVisibleTotal = Math.round(visibleTotal * 100) / 100;
+                const diffPoints = Math.round((category.points - visiblePoints) * 100) / 100;
+                const diffTotal = Math.round((category.total - visibleTotal) * 100) / 100;
+                const visiblePercent = visibleTotal > 0 ? (visiblePoints / visibleTotal) * 100 : NaN;
+                const percentMatchesVisible = !isNaN(visiblePercent) && !isNaN(category.percent) && Math.abs(visiblePercent - category.percent) <= 0.05;
+                const pointsRounded = Math.abs(diffPoints) <= 0.05 || (roundedVisiblePoints % 1 !== 0 && (category.points == Math.round(roundedVisiblePoints) || category.points == Math.ceil(roundedVisiblePoints) || category.points == Math.round(roundedVisiblePoints * 10) / 10));
+                const totalRounded = Math.abs(diffTotal) <= 0.05 || (roundedVisibleTotal % 1 !== 0 && (category.total == Math.round(roundedVisibleTotal) || category.total == Math.ceil(roundedVisibleTotal) || category.total == Math.round(roundedVisibleTotal * 10) / 10));
+                const isDisplayRounding = percentMatchesVisible && pointsRounded && totalRounded;
+                const hasHidden = !hasUnsupportedRules && !isDisplayRounding && !isNaN(diffPoints) && !isNaN(diffTotal) && diffPoints >= -0.05 && diffTotal > 0.05;
+                const hiddenPoints = hasHidden ? Math.max(0, diffPoints) : 0;
+                const hiddenTotal = hasHidden ? Math.max(0, diffTotal) : 0;
+
+                category.hidden = {
+                    detected: hasHidden,
+                    points: hiddenPoints,
+                    total: hiddenTotal,
+                    edit: {
+                        points: hiddenPoints,
+                        total: hiddenTotal,
+                    },
                 };
 
                 category.edit = {
@@ -461,6 +516,30 @@
 
             let categoryAssignments = assignments.filter(assignment => assignment.category == category.name);
 
+            const rule = category.rules.length > 0 ? category.rules[0] : null;
+
+            const gradedAssignments = categoryAssignments.filter(assignment => assignment.percent >= 0 && assignment.edit.total > 0);
+
+            const bestScore = gradedAssignments.reduce((best, assignment) => {
+                if(assignment.percent > best.percent) {
+                    return assignment;
+                } else {
+                    return best;
+                }
+            }, { percent: -1 });
+
+            const averageScore = gradedAssignments.reduce((sum, assignment) => {
+                return sum + assignment.percent;
+            }, 0) / gradedAssignments.length;
+
+            const scoreSort = [...gradedAssignments].sort((a, b) => {
+                if(rule && rule.accordingTo == "Negative Weight") {
+                    return ((b.edit.total - b.edit.score) * b.weight) - ((a.edit.total - a.edit.score) * a.weight);
+                } else {
+                    return a.percent - b.percent;
+                }
+            });
+
             categoryAssignments.forEach(assignment => {
                 if((assignment.edit.score || assignment.edit.score === 0) && assignment.edit.total) {
                     points += parseFloat(assignment.edit.score) * assignment.weight;
@@ -472,6 +551,37 @@
 
             const weight = parseFloat(category.edit.weight);
 
+            // dropCount, scope, accordingTo, replaceWith, type (optional)
+
+            if(rule && rule.replaceWith == "Best Score" && bestScore.percent >= 0) {
+                for(let i = 0; i < rule.dropCount; i++) {
+                    const assignment = scoreSort[i];
+
+                    if(!assignment) continue;
+
+                    points -= assignment.edit.score * assignment.weight;
+                    points += (assignment.edit.total * assignment.weight) * (bestScore.percent / 100);
+                }
+            } else if(rule && rule.replaceWith == "Average Score" && averageScore >= 0) {
+                for(let i = 0; i < rule.dropCount; i++) {
+                    const assignment = scoreSort[i];
+
+                    if(!assignment) continue;
+
+                    points -= assignment.edit.score * assignment.weight;
+                    points += (assignment.edit.total * assignment.weight) * (averageScore / 100);
+                }
+            } else if(rule && rule.replaceWith == "Nothing") {
+                for(let i = 0; i < rule.dropCount; i++) {
+                    const assignment = scoreSort[i];
+
+                    if(!assignment) continue;
+
+                    points -= assignment.edit.score * assignment.weight;
+                    total -= assignment.edit.total * assignment.weight;
+                }
+            }
+            
             if(noWeight == 0) {
                 if(total != 0) {
                     overallCredit += (points / total) * (weight / 100);
@@ -493,23 +603,98 @@
     let error = false;
     let check = 0;
 
+    function calculateCategoryPoints(categoryAssignments, rule) {
+        let points = 0;
+        let total = 0;
+
+        const gradedAssignments = categoryAssignments.filter(assignment => {
+            const score = parseFloat(assignment.edit.score);
+            const max = parseFloat(assignment.edit.total);
+            return !isNaN(score) && !isNaN(max) && max > 0 && score >= 0;
+        });
+
+        const bestScore = gradedAssignments.reduce((best, assignment) => {
+            if((parseFloat(assignment.edit.score) / parseFloat(assignment.edit.total)) > (parseFloat(best.edit.score) / parseFloat(best.edit.total))) {
+                return assignment;
+            } else {
+                return best;
+            }
+        }, { edit: { score: -1, total: 1 } });
+
+        const averageScore = gradedAssignments.reduce((sum, assignment) => {
+            return sum + (parseFloat(assignment.edit.score) / parseFloat(assignment.edit.total));
+        }, 0) / gradedAssignments.length;
+
+        const scoreSort = [...gradedAssignments].sort((a, b) => {
+            if(rule && rule.accordingTo == "Negative Weight") {
+                return ((parseFloat(b.edit.total) - parseFloat(b.edit.score)) * b.weight) - ((parseFloat(a.edit.total) - parseFloat(a.edit.score)) * a.weight);
+            } else {
+                return (parseFloat(a.edit.score) / parseFloat(a.edit.total)) - (parseFloat(b.edit.score) / parseFloat(b.edit.total));
+            }
+        });
+
+        categoryAssignments.forEach(assignment => {
+            //type coerce strikes again
+            if((assignment.edit.score || assignment.edit.score === 0) && assignment.edit.total) {
+                points += parseFloat(assignment.edit.score) * assignment.weight;
+                total += parseFloat(assignment.edit.total) * assignment.weight;
+            } else if(assignment.edit.score && assignment.edit.total === 0) {
+                points += parseFloat(assignment.edit.score) * assignment.weight;
+            }
+        });
+
+        // dropCount, scope, accordingTo, replaceWith, type (optional)
+        if((rule && rule.replaceWith == "Best Score") && (parseFloat(bestScore.edit.score) / parseFloat(bestScore.edit.total)) >= 0) {
+            for(let i = 0; i < rule.dropCount; i++) {
+                const assignment = scoreSort[i];
+
+                if(!assignment) continue;
+
+                points -= parseFloat(assignment.edit.score) * assignment.weight;
+                points += (parseFloat(assignment.edit.total) * assignment.weight) * (parseFloat(bestScore.edit.score) / parseFloat(bestScore.edit.total));
+            }
+        } else if(rule && rule.replaceWith == "Average Score" && averageScore >= 0) {
+            for(let i = 0; i < rule.dropCount; i++) {
+                const assignment = scoreSort[i];
+
+                if(!assignment) continue;
+
+                points -= parseFloat(assignment.edit.score) * assignment.weight;
+                points += (parseFloat(assignment.edit.total) * assignment.weight) * averageScore;
+            }
+        } else if(rule && rule.replaceWith == "Nothing") {
+            for(let i = 0; i < rule.dropCount; i++) {
+                const assignment = scoreSort[i];
+
+                if(!assignment) continue;
+
+                points -= parseFloat(assignment.edit.score) * assignment.weight;
+                total -= parseFloat(assignment.edit.total) * assignment.weight;
+            }
+        }
+
+        return { points, total };
+    }
+
     $: {
         let overallCredit = 0; //renamed from percent since it can be used to count points in non-weighted classes
         let overallTotal = 0;
 
         categories.forEach((category, i) => {
-            let points = 0;
-            let total = 0;
+            const rule = category.rules && category.rules.length > 0 ? category.rules[0] : null;
+            let { points, total } = calculateCategoryPoints(category.assignments, rule);
 
-            category.assignments.forEach(assignment => {
-                //type coerce strikes again
-                if((assignment.edit.score || assignment.edit.score === 0) && assignment.edit.total) {
-                    points += parseFloat(assignment.edit.score) * assignment.weight;
-                    total += parseFloat(assignment.edit.total) * assignment.weight;
-                } else if(assignment.edit.score && assignment.edit.total === 0) {
-                    points += parseFloat(assignment.edit.score) * assignment.weight;
+            if(category.hidden && category.hidden.detected) {
+                const hiddenPoints = parseFloat(category.hidden.edit.points);
+                const hiddenTotal = parseFloat(category.hidden.edit.total);
+
+                if(!isNaN(hiddenPoints) && !isNaN(hiddenTotal) && hiddenPoints >= 0 && hiddenTotal > 0) {
+                    points += hiddenPoints;
+                    total += hiddenTotal;
+                } else if(!isNaN(hiddenPoints) && hiddenPoints >= 0 && (isNaN(hiddenTotal) || hiddenTotal === 0)) {
+                    points += hiddenPoints;
                 }
-            });
+            }
 
             categories[i].edit.points = points;
             categories[i].edit.total = total;
@@ -602,6 +787,18 @@
                     }
                 }
             });
+
+            if(category.hidden && category.hidden.detected) {
+                const hiddenPoints = edit ? parseFloat(category.hidden.edit.points) : parseFloat(category.hidden.points);
+                const hiddenTotal = edit ? parseFloat(category.hidden.edit.total) : parseFloat(category.hidden.total);
+
+                if(!isNaN(hiddenPoints) && !isNaN(hiddenTotal) && hiddenPoints >= 0 && hiddenTotal > 0) {
+                    points += hiddenPoints;
+                    total += hiddenTotal;
+                } else if(!isNaN(hiddenPoints) && hiddenPoints >= 0 && (isNaN(hiddenTotal) || hiddenTotal === 0)) {
+                    points += hiddenPoints;
+                }
+            }
 
             const weight = edit ? parseFloat(category.edit.weight) : parseFloat(category.weight);
 
@@ -1181,7 +1378,7 @@
                                 {/if}
                             {/if}
                             <div class="text-right">
-                                {#if isNaN(category.edit.percent) || (category.assignments.filter(assignment => assignment.fake == true).length == category.assignments.length && !edit)}
+                                {#if isNaN(category.edit.percent) || (category.assignments.filter(assignment => assignment.fake == true).length == category.assignments.length && !category.hidden?.detected && !edit)}
                                     {#if noWeight == 0}
                                         <p class="text-lg font-bold">No Grade</p>
                                     {:else}
@@ -1256,6 +1453,59 @@
                             {/if}
                         </div>
                     </div>
+
+                    {#if category.rules.length > 0}
+                        <div class="w-full text-left mt-2 rounded-md px-5 py-4 bg-yellow-400 bg-opacity-30 flex items-start">
+                            <div class="{$settings.mode == 'dark' ? "fill-white" : $settings.mode == 'light' ? "fill-black" : "fill-black dark:fill-white"} mr-3 mt-1">
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24px" width="24px"><path d="M14.4,20L13,18.6L15.6,16L13,13.4L14.4,12L17,14.6L19.6,12L21,13.4L18.4,16L21,18.6L19.6,20L17,17.4L14.4,20Zm1.97-9L12.83,7.45l1.4-1.4l2.13,2.12L20.6,3.92L22,5.35L16.38,11ZM2,17V15h9v2H2ZM2,9V7h9V9H2Z"/></svg>
+                            </div>
+
+                            <div class="mr-2">
+                                <div class="text-lg font-bold mb-1">
+                                    {category.rules.length} rule{category.rules.length > 1 ? 's' : ''} appl{category.rules.length > 1 ? 'y' : 'ies'} to this category.
+                                </div>
+
+                                {#each category.rules as rule}
+                                    <p class="">{rule.text}</p>
+                                {/each}
+                            </div>
+                        </div>
+                    {/if}
+
+                    {#if category.hidden && category.hidden.detected}
+                        <div class="w-full text-left mt-2 rounded-md px-5 py-4 bg-red-500 bg-opacity-30 flex items-start justify-between gap-4 flex-wrap sm:flex-nowrap">
+                            <div class="flex items-start">
+                                <div class="{$settings.mode == 'dark' ? "fill-white" : $settings.mode == 'light' ? "fill-black" : "fill-black dark:fill-white"} mr-3 mt-1 shrink-0">
+                                    <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"><path d="m644-428-58-58q9-47-27-88t-93-32l-58-58q17-8 34.5-12t37.5-4q75 0 127.5 52.5T660-500q0 20-4 37.5T644-428Zm128 126-58-56q38-29 67.5-63.5T832-500q-50-101-143.5-160.5T480-720q-29 0-57 4t-55 12l-62-62q41-17 84-25.5t90-8.5q151 0 269 83.5T920-500q-23 59-60.5 109.5T772-302Zm20 246L624-222q-35 11-70.5 16.5T480-200q-151 0-269-83.5T40-500q21-53 53-98.5t73-81.5L56-792l56-56 736 736-56 56ZM222-624q-29 26-53 57t-41 67q50 101 143.5 160.5T480-280q20 0 39-2.5t39-5.5l-36-38q-11 3-21 4.5t-21 1.5q-75 0-127.5-52.5T300-500q0-11 1.5-21t4.5-21l-84-82Zm319 93Zm-151 75Z"/></svg>
+                                </div>
+
+                                <div class="mr-2">
+                                    <div class="text-lg font-bold mb-1">
+                                        Hidden scores detected in this category.
+                                    </div>
+
+                                    <p class="">{edit ? category.hidden.edit.points : category.hidden.points}/{edit ? category.hidden.edit.total : category.hidden.total} points also contribute towards your overall grade, but Aeries Grades+ couldn't find the associated assignments.</p>
+                                </div>
+                            </div>
+
+                            {#if edit}
+                                <div class="flex items-center self-center shrink-0">
+                                    <div class="w-fit h-full py-1 px-1 rounded-md {$settings.mode == 'dark' ? "bg-zinc-100 bg-opacity-10" : $settings.mode == 'light' ? "bg-zinc-900 bg-opacity-10" : "bg-zinc-900 dark:bg-zinc-100 bg-opacity-10 dark:bg-opacity-10"}">
+                                        <input bind:value={category.hidden.edit.points} on:keydown={(event) => { if(event.keyCode == 13) { event.preventDefault(); } }} class="w-12 text-right mx-[0.22rem] bg-zinc-100 bg-opacity-0">/
+                                        <input bind:value={category.hidden.edit.total} on:keydown={(event) => { if(event.keyCode == 13) { event.preventDefault(); } }} class="w-12 text-left mr-[0.22rem] bg-zinc-100 bg-opacity-0">
+                                    </div>
+                                    {#if category.hidden.edit.points != category.hidden.points || category.hidden.edit.total != category.hidden.total}
+                                        <button aria-label="Reset" on:click|preventDefault|stopPropagation={() => {
+                                            category.hidden.edit.points = category.hidden.points;
+                                            category.hidden.edit.total = category.hidden.total;
+                                        }} class="scale-75 ml-1 {$settings.mode == 'dark' ? "fill-white" : $settings.mode == 'light' ? "fill-black" : "fill-black dark:fill-white"} -my-0.5">
+                                            <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"><path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-28 106-114 173t-196 67Z"/></svg>
+                                        </button>
+                                    {/if}
+                                </div>
+                            {/if}
+                        </div>
+                    {/if}
 
                     {#if final}
                         {@const resultActual = calculateFinal(categories, category.name, finalGrade, false)}
@@ -1636,7 +1886,7 @@
                                             </button>
                                         </div>
                                     </div>
-                                {:else}
+                                {:else if !category.hidden?.detected}
                                     <p class="mt-4 text-lg font-bold {$settings.mode == 'dark' ? "text-red-400 " : $settings.mode == 'light' ? "text-red-700": "text-red-700 dark:text-red-400 "}">No Assignments</p>
                                 {/if}
                             {/if}
@@ -1654,7 +1904,7 @@
             {/each}
 
             {#if edit}
-                <button on:click|preventDefault|stopPropagation={() => { categories.push({ name: "", edit: { weight: 0, points: 0, total: 0, percent: 0}, assignments: [], fake: true  }); categories = categories; }} class="w-full px-4 text-left mt-12 flex gap-1 {$settings.mode == 'dark' ? "bg-zinc-100 bg-opacity-10" : $settings.mode == 'light' ? "bg-zinc-900 bg-opacity-10" : "bg-zinc-900 dark:bg-zinc-100 bg-opacity-10 dark:bg-opacity-10"} p-3 rounded-md mb-8">
+                <button on:click|preventDefault|stopPropagation={() => { categories.push({ name: "", edit: { weight: 0, points: 0, total: 0, percent: 0}, assignments: [], rules: [], hidden: { detected: false, points: 0, total: 0, edit: { points: 0, total: 0 } }, fake: true  }); categories = categories; }} class="w-full px-4 text-left mt-12 flex gap-1 {$settings.mode == 'dark' ? "bg-zinc-100 bg-opacity-10" : $settings.mode == 'light' ? "bg-zinc-900 bg-opacity-10" : "bg-zinc-900 dark:bg-zinc-100 bg-opacity-10 dark:bg-opacity-10"} p-3 rounded-md mb-8">
                     <div class="scale-[.85] {$settings.mode == 'dark' ? "fill-white" : $settings.mode == 'light' ? "fill-black" : "fill-black dark:fill-white"}">
                         <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>
                     </div>
