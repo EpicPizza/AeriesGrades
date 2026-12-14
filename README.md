@@ -97,6 +97,12 @@ There is no seperate dev/prod command, extension must be built to be tested.
 0.6.1
 - Bug fix: cache not resetting when student is switched.
 
+0.7.0
+- Now checks rules regarding dropping lowest assignments.
+- Adds column sorting (credit: 3xyy)
+- Bug fix around how Aeries rounds up decimals.
+- Now shows hidden points that contribute towards grade, but are not visible. 
+
 ## Testing
 
 Here is how to test the extension:

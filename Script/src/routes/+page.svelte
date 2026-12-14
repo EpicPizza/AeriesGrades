@@ -7,7 +7,7 @@
 
     const started = writable(false);
 
-    const defaultKeywords = { keywords: "final", version: "0.6.2" };
+    const defaultKeywords = { keywords: "final", version: "0.7.0" };
     export const settings = getSettings();
 
     function getSettings() {

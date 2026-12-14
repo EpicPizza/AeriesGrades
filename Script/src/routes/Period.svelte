@@ -603,55 +603,70 @@
     let error = false;
     let check = 0;
 
-    function calculateCategoryPoints(categoryAssignments, rule) {
+    function calculateCategoryPoints(categoryAssignments, rule, useActual = false) {
         let points = 0;
         let total = 0;
 
+        const getScore = (assignment) => {
+            if(useActual && !('final' in assignment)) {
+                if(assignment.fake == true || assignment.percent == -1) return { score: NaN, max: NaN };
+                return { score: parseFloat(assignment.actual.score), max: parseFloat(assignment.actual.total) };
+            }
+            return { score: parseFloat(assignment.edit.score), max: parseFloat(assignment.edit.total) };
+        };
+
         const gradedAssignments = categoryAssignments.filter(assignment => {
-            const score = parseFloat(assignment.edit.score);
-            const max = parseFloat(assignment.edit.total);
+            const { score, max } = getScore(assignment);
             return !isNaN(score) && !isNaN(max) && max > 0 && score >= 0;
         });
 
         const bestScore = gradedAssignments.reduce((best, assignment) => {
-            if((parseFloat(assignment.edit.score) / parseFloat(assignment.edit.total)) > (parseFloat(best.edit.score) / parseFloat(best.edit.total))) {
+            const a = getScore(assignment);
+            const b = best ? getScore(best) : { score: -1, max: 1 };
+            if((a.score / a.max) > (b.score / b.max)) {
                 return assignment;
             } else {
                 return best;
             }
-        }, { edit: { score: -1, total: 1 } });
+        }, null);
+
+        const bestRatio = bestScore ? getScore(bestScore).score / getScore(bestScore).max : -1;
 
         const averageScore = gradedAssignments.reduce((sum, assignment) => {
-            return sum + (parseFloat(assignment.edit.score) / parseFloat(assignment.edit.total));
+            const { score, max } = getScore(assignment);
+            return sum + (score / max);
         }, 0) / gradedAssignments.length;
 
         const scoreSort = [...gradedAssignments].sort((a, b) => {
+            const sa = getScore(a);
+            const sb = getScore(b);
             if(rule && rule.accordingTo == "Negative Weight") {
-                return ((parseFloat(b.edit.total) - parseFloat(b.edit.score)) * b.weight) - ((parseFloat(a.edit.total) - parseFloat(a.edit.score)) * a.weight);
+                return ((sb.max - sb.score) * b.weight) - ((sa.max - sa.score) * a.weight);
             } else {
-                return (parseFloat(a.edit.score) / parseFloat(a.edit.total)) - (parseFloat(b.edit.score) / parseFloat(b.edit.total));
+                return (sa.score / sa.max) - (sb.score / sb.max);
             }
         });
 
         categoryAssignments.forEach(assignment => {
-            //type coerce strikes again
-            if((assignment.edit.score || assignment.edit.score === 0) && assignment.edit.total) {
-                points += parseFloat(assignment.edit.score) * assignment.weight;
-                total += parseFloat(assignment.edit.total) * assignment.weight;
-            } else if(assignment.edit.score && assignment.edit.total === 0) {
-                points += parseFloat(assignment.edit.score) * assignment.weight;
+            const { score, max } = getScore(assignment);
+            if(!isNaN(score) && !isNaN(max) && max > 0) {
+                points += score * assignment.weight;
+                total += max * assignment.weight;
+            } else if(!isNaN(score) && score !== 0 && max === 0) {
+                points += score * assignment.weight;
             }
         });
 
         // dropCount, scope, accordingTo, replaceWith, type (optional)
-        if((rule && rule.replaceWith == "Best Score") && (parseFloat(bestScore.edit.score) / parseFloat(bestScore.edit.total)) >= 0) {
+        if((rule && rule.replaceWith == "Best Score") && bestRatio >= 0) {
             for(let i = 0; i < rule.dropCount; i++) {
                 const assignment = scoreSort[i];
 
                 if(!assignment) continue;
 
-                points -= parseFloat(assignment.edit.score) * assignment.weight;
-                points += (parseFloat(assignment.edit.total) * assignment.weight) * (parseFloat(bestScore.edit.score) / parseFloat(bestScore.edit.total));
+                const { score, max } = getScore(assignment);
+                points -= score * assignment.weight;
+                points += (max * assignment.weight) * bestRatio;
             }
         } else if(rule && rule.replaceWith == "Average Score" && averageScore >= 0) {
             for(let i = 0; i < rule.dropCount; i++) {
@@ -659,8 +674,9 @@
 
                 if(!assignment) continue;
 
-                points -= parseFloat(assignment.edit.score) * assignment.weight;
-                points += (parseFloat(assignment.edit.total) * assignment.weight) * averageScore;
+                const { score, max } = getScore(assignment);
+                points -= score * assignment.weight;
+                points += (max * assignment.weight) * averageScore;
             }
         } else if(rule && rule.replaceWith == "Nothing") {
             for(let i = 0; i < rule.dropCount; i++) {
@@ -668,8 +684,9 @@
 
                 if(!assignment) continue;
 
-                points -= parseFloat(assignment.edit.score) * assignment.weight;
-                total -= parseFloat(assignment.edit.total) * assignment.weight;
+                const { score, max } = getScore(assignment);
+                points -= score * assignment.weight;
+                total -= max * assignment.weight;
             }
         }
 
@@ -756,6 +773,7 @@
         let neededWeight = 0;
 
         let neededPoints = 0; //Either
+        let finalHasRules = false;
 
         let overallPoints = 0; //Used if unweighted
         let overallTotal = 0;
@@ -764,29 +782,35 @@
             let points = 0;
             let total = 0;
 
-            category.assignments.forEach(assignment => {
-                //type coerce strikes again
+            if(category.name == name) {
+                finalHasRules = category.rules && category.rules.length > 0;
+                category.assignments.forEach(assignment => {
+                    //type coerce strikes again
 
-                if(edit || 'final' in assignment) {
-                    if((assignment.edit.score || assignment.edit.score === 0) && assignment.edit.total) {
-                        points += parseFloat(assignment.edit.score) * assignment.weight;
-                        total += parseFloat(assignment.edit.total) * assignment.weight;
-                    } else if(assignment.edit.score && assignment.edit.total === 0) {
-                        points += parseFloat(assignment.edit.score) * assignment.weight;
-                    } else if(assignment.edit.total && category.name == name) {
-                        total += parseFloat(assignment.edit.total) * assignment.weight;
+                    if(edit || 'final' in assignment) {
+                        if((assignment.edit.score || assignment.edit.score === 0) && assignment.edit.total) {
+                            points += parseFloat(assignment.edit.score) * assignment.weight;
+                            total += parseFloat(assignment.edit.total) * assignment.weight;
+                        } else if(assignment.edit.score && assignment.edit.total === 0) {
+                            points += parseFloat(assignment.edit.score) * assignment.weight;
+                        } else if(assignment.edit.total) {
+                            total += parseFloat(assignment.edit.total) * assignment.weight;
+                        }
+                    } else if(assignment.fake != true) {
+                        if((assignment.actual.score || assignment.actual.score === 0) && assignment.actual.total && assignment.percent != -1) {
+                            points += parseFloat(assignment.actual.score) * assignment.weight;
+                            total += parseFloat(assignment.actual.total) * assignment.weight;
+                        } else if(assignment.actual.score && assignment.actual.total === 0) {
+                            points += parseFloat(assignment.actual.score) * assignment.weight;
+                        } else if(assignment.actual.total) {
+                            total += parseFloat(assignment.actual.total) * assignment.weight;
+                        }
                     }
-                } else if(assignment.fake != true) {
-                    if((assignment.actual.score || assignment.actual.score === 0) && assignment.actual.total && assignment.percent != -1) {
-                        points += parseFloat(assignment.actual.score) * assignment.weight;
-                        total += parseFloat(assignment.actual.total) * assignment.weight;
-                    } else if(assignment.actual.score && assignment.actual.total === 0) {
-                        points += parseFloat(assignment.actual.score) * assignment.weight;
-                    } else if(assignment.actual.total && category.name == name) {
-                        total += parseFloat(assignment.actual.total) * assignment.weight;
-                    }
-                }
-            });
+                });
+            } else {
+                const rule = category.rules && category.rules.length > 0 ? category.rules[0] : null;
+                ({ points, total } = calculateCategoryPoints(category.assignments, rule, !edit));
+            }
 
             if(category.hidden && category.hidden.detected) {
                 const hiddenPoints = edit ? parseFloat(category.hidden.edit.points) : parseFloat(category.hidden.points);
@@ -837,10 +861,10 @@
             neededPercent = (((parseFloat(finalGrade) / 100) - (overallPoints / overallTotal)) * overallTotal) / neededPoints;
         }
 
-        if(neededPoints == 0) {
-            return Math.ceil(neededPercent * 100) + "%";
-        } else if(neededPercent <= 0) {
+        if(neededPercent <= 0) {
             return "0%";
+        } else if(neededPoints == 0 || finalHasRules) {
+            return Math.ceil(neededPercent * 100) + "%";
         } else {
             let requiredPoints = Math.ceil(neededPoints * neededPercent);
 
@@ -1590,6 +1614,9 @@
                                     <p class="">Assuming all other cateogories stay at the same grade. Categories with no grade will default at 100% for this calculation.</p>
                                 {:else}
                                     <p class="">Assuming all other assignments stay at the same grade. Not counting ungraded assignments from other categories; however, ungraded assignments in this category are considered as if they will be graded.</p>
+                                {/if}
+                                {#if category.rules && category.rules.length > 0}
+                                    <p class="mt-1 opacity-75">Note: We can't calculate the number of points you need because of rules that change how assignments contribute to the final grade.</p>
                                 {/if}
                             </div>
                         </div>
