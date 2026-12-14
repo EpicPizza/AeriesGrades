@@ -1276,63 +1276,40 @@
                                     {/if}
                                 {/if}
                             </div>
-                        </div>                        <div class="opacity-75 flex items-center -mb-2.5">
-                            {#if width > 1000}
-                                {@const mkBtn = (col, label, cls) => ({ col, label, cls })}
-                                {#each [
-                                    { col: 'name',      label: 'Name',      cls: 'w-[40%]' },
-                                    { col: 'due',       label: 'Due',       cls: 'w-[15%]' },
-                                    { col: 'completed', label: 'Completed', cls: 'w-[15%]' },
-                                    { col: 'percent',   label: 'Percent',   cls: 'w-[10%]' },
-                                    { col: 'score',     label: 'Score',     cls: 'w-[20%]' },
-                                ] as h}
-                                    <button on:click|preventDefault|stopPropagation={() => cycleSort(h.col)} class="{h.cls} text-left flex items-center gap-0.5 hover:opacity-100">
-                                        {h.label}
-                                        {#if sortCol === h.col}
-                                            <span class="text-xs">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                                        {/if}
-                                    </button>
-                                {/each}
-                            {:else if width > 800}
-                                {#each [
-                                    { col: 'name',    label: 'Name',    cls: 'w-1/3' },
-                                    { col: 'due',     label: 'Due',     cls: 'w-1/5' },
-                                    { col: 'percent', label: 'Percent', cls: 'w-1/6' },
-                                    { col: 'score',   label: 'Score',   cls: 'w-1/6' },
-                                ] as h}
-                                    <button on:click|preventDefault|stopPropagation={() => cycleSort(h.col)} class="{h.cls} text-left flex items-center gap-0.5 hover:opacity-100">
-                                        {h.label}
-                                        {#if sortCol === h.col}
-                                            <span class="text-xs">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                                        {/if}
-                                    </button>
-                                {/each}
-                            {:else if width > 640}
-                                {#each [
-                                    { col: 'name',    label: 'Name',    cls: 'w-1/2' },
-                                    { col: 'percent', label: 'Percent', cls: 'w-1/6' },
-                                    { col: 'score',   label: 'Score',   cls: 'w-2/6' },
-                                ] as h}
-                                    <button on:click|preventDefault|stopPropagation={() => cycleSort(h.col)} class="{h.cls} text-left flex items-center gap-0.5 hover:opacity-100">
-                                        {h.label}
-                                        {#if sortCol === h.col}
-                                            <span class="text-xs">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                                        {/if}
-                                    </button>
-                                {/each}
-                            {:else}
-                                {#each [
-                                    { col: 'name',  label: 'Name',  cls: 'w-[62%]' },
-                                    { col: 'score', label: 'Score', cls: 'w-[38%]' },
-                                ] as h}
-                                    <button on:click|preventDefault|stopPropagation={() => cycleSort(h.col)} class="{h.cls} text-left flex items-center gap-0.5 hover:opacity-100">
-                                        {h.label}
-                                        {#if sortCol === h.col}
-                                            <span class="text-xs">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                                        {/if}
-                                    </button>
-                                {/each}
-                            {/if}
+                        </div>
+                        <div class="opacity-75 flex items-center -mb-2.5">
+                            {#each (width > 1000 ? [
+                                { col: 'name', label: 'Name', cls: 'w-[40%]' },
+                                { col: 'due', label: 'Due', cls: 'w-[15%]' },
+                                { col: 'completed', label: 'Completed', cls: 'w-[15%]' },
+                                { col: 'percent', label: 'Percent', cls: 'w-[10%]' },
+                                { col: 'score', label: 'Score', cls: 'w-[20%]' },
+                            ] : width > 800 ? [
+                                { col: 'name', label: 'Name', cls: 'w-1/3' },
+                                { col: 'due', label: 'Due', cls: 'w-1/5' },
+                                { col: 'percent', label: 'Percent', cls: 'w-1/6' },
+                                { col: 'score', label: 'Score', cls: 'w-1/6' },
+                            ] : width > 640 ? [
+                                { col: 'name', label: 'Name', cls: 'w-1/2' },
+                                { col: 'percent', label: 'Percent', cls: 'w-1/6' },
+                                { col: 'score', label: 'Score', cls: 'w-2/6' },
+                            ] : [
+                                { col: 'name', label: 'Name', cls: 'w-[62%]' },
+                                { col: 'score', label: 'Score', cls: 'w-[38%]' },
+                            ]) as h}
+                                <button on:click|preventDefault|stopPropagation={() => cycleSort(h.col)} class="{h.cls} text-left flex items-center gap-0.5 hover:opacity-100">
+                                    {h.label}
+                                    {#if sortCol === h.col}
+                                        <div class="{$settings.mode == 'dark' ? "fill-white" : $settings.mode == 'light' ? "fill-black" : "fill-black dark:fill-white"}">
+                                            {#if sortDir === 'desc'}
+                                                <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px"><path d="M440-800v487L216-537l-56 57 320 320 320-320-56-57-224 224v-487h-80Z"/></svg>
+                                            {:else}
+                                                <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px"><path d="M440-160v-487L216-423l-56-57 320-320 320 320-56 57-224-224v487h-80Z"/></svg>
+                                            {/if}
+                                        </div>
+                                    {/if}
+                                </button>
+                            {/each}
                         </div>
                     </div>
 
